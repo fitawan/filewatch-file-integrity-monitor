@@ -1,0 +1,4 @@
+System Information
+Operating System: Kali Linux
+Purpose: Cybersecurity Learning
+Environment: Virtual Machine

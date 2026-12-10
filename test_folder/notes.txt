@@ -1,0 +1,4 @@
+Cybersecurity Learning Notes
+Topic: File Integrity Monitoring
+Algorithm: SHA-256
+Project: FileWatch

@@ -1,0 +1,4 @@
+Security Policy
+Authentication: Enabled
+Firewall: Active
+Unauthorized Access: Prohibited
