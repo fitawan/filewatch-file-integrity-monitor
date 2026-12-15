@@ -17,6 +17,7 @@ import os
 import json
 import hashlib
 import difflib
+import argparse
 from datetime import datetime
 
 
@@ -118,7 +119,7 @@ def scan_directory(folder_path):
                 content = None
 
             relative_path = os.path.relpath(
-                file_path, BASE_DIR
+                file_path, folder_path
             )
 
             file_data[relative_path] = {
@@ -460,85 +461,75 @@ def display_results(results):
 
 # --------------------------------------------------
 # MAIN FUNCTION
-# --------------------------------------------------
+
 
 def main():
-    """
-    Main entry point of FileWatch.
+    """Main entry point for FileWatch CLI."""
 
-    Creates the initial baseline on the first run.
-    Later runs compare current files with the baseline
-    and generate integrity reports.
-    """
+    parser = argparse.ArgumentParser(
+        description="FileWatch - File Integrity Monitoring System"
+    )
+
+    parser.add_argument(
+        "command",
+        choices=["baseline", "check"],
+        help="Create a baseline or check file integrity"
+    )
+
+    parser.add_argument(
+        "folder",
+        help="Folder to monitor"
+    )
+
+    args = parser.parse_args()
+
+    folder_path = os.path.abspath(args.folder)
+
+    if not os.path.isdir(folder_path):
+        parser.error(f"Folder does not exist: {folder_path}")
 
     print("\nStarting FileWatch...")
     print("=" * 65)
 
-    # Verify monitoring directory
-    if not os.path.isdir(TEST_FOLDER):
-        print(f"Error: Test folder not found: {TEST_FOLDER}")
-        return
+    if args.command == "baseline":
 
-    # Verify baseline path
-    if os.path.exists(BASELINE_FILE) and not os.path.isfile(BASELINE_FILE):
-        print("Error: baseline.json exists but is not a regular file.")
-        return
-
-    # Scan directory completely before comparing
-    try:
-        current_files = scan_directory(TEST_FOLDER)
-
-    except OSError as error:
-        print(f"Scanning failed: {error}")
-        print("Comparison cancelled to avoid incorrect results.")
-        return
-
-    # First run: create baseline
-    if (
-        not os.path.exists(BASELINE_FILE)
-        or os.path.getsize(BASELINE_FILE) == 0
-    ):
+        try:
+            current_files = scan_directory(folder_path)
+        except OSError as error:
+            print(f"Scanning failed: {error}")
+            return
 
         if not current_files:
             print("No readable files found. Baseline not created.")
             return
 
         if save_baseline(current_files):
+            print("Baseline initialization completed.")
 
-            print("\nINITIAL BASELINE")
-            print("-" * 65)
+    elif args.command == "check":
 
-            for file_path, details in current_files.items():
+        if not os.path.isfile(BASELINE_FILE):
+            print("Error: Baseline not found. Run baseline command first.")
+            return
 
-                print(f"\nFile: {file_path}")
-                print(f"SHA-256: {details['sha256']}")
+        baseline_files = load_baseline()
 
-            print("\nBaseline initialization completed.")
+        if baseline_files is None:
+            print("Error: Baseline is invalid.")
+            return
 
-        return
+        try:
+            current_files = scan_directory(folder_path)
+        except OSError as error:
+            print(f"Scanning failed: {error}")
+            print("Comparison cancelled.")
+            return
 
-    # Load original baseline
-    baseline_files = load_baseline()
+        results = compare_files(baseline_files, current_files)
 
-    if baseline_files is None:
-        print("Error: Baseline is invalid.")
-        print("Please check baseline.json before continuing.")
-        return
+        display_results(results)
+        save_report(results)
 
-    # Compare files
-    results = compare_files(
-        baseline_files,
-        current_files
-    )
-
-    # Display and save report
-    display_results(results)
-    save_report(results)
-
-
-# --------------------------------------------------
-# PROGRAM ENTRY POINT
-# --------------------------------------------------
 
 if __name__ == "__main__":
     main()
