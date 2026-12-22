@@ -21,3 +21,4 @@ baseline.json
 # Backup files
 *_backup.py
 baseline_*_backup.json
+filewatch.log

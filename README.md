@@ -1,24 +1,29 @@
 # FileWatch – File Integrity Monitoring System
 
-FileWatch is a Python-based File Integrity Monitoring (FIM) tool that uses SHA-256 cryptographic hashing to monitor files and detect unexpected changes in a controlled test environment.
+FileWatch is a Python-based File Integrity Monitoring (FIM) tool that uses SHA-256 cryptographic hashing to monitor files and detect unexpected changes in a controlled environment.
 
-The project demonstrates how file integrity can be monitored by creating a baseline of file hashes and comparing subsequent directory scans against that saved reference.
+The project demonstrates file integrity monitoring through baseline creation, directory scanning, change detection, continuous monitoring, and event logging.
 
 ## Features
 
 - **SHA-256 Hashing:** Calculates SHA-256 hashes using chunk-based file reading.
-- **Baseline Management:** Creates and stores a baseline of monitored files in JSON format.
-- **Modification Detection:** Identifies files whose contents have changed.
+- **Baseline Management:** Stores trusted file information in JSON format.
+- **Modification Detection:** Identifies modified files.
 - **New File Detection:** Detects newly added files.
-- **Deleted File Detection:** Identifies files missing from the saved baseline.
+- **Deleted File Detection:** Identifies deleted files.
 - **Unchanged File Detection:** Confirms files whose hashes remain identical.
-- **Nested Directory Scanning:** Scans files inside the target directory and its subdirectories.
+- **Nested Directory Scanning:** Scans files inside subdirectories.
 - **Content Comparison:** Displays differences between original and updated text files.
-- **Avalanche Effect Analysis:** Measures the number and percentage of changed bits between two SHA-256 hashes.
-- **Binary File Support:** Calculates hashes for both text and binary files.
+- **Avalanche Effect Analysis:** Measures changed bits between SHA-256 hashes.
+- **Binary File Support:** Calculates hashes for text and binary files.
 - **JSON Reports:** Generates timestamped integrity reports.
-- **Command-Line Interface:** Supports separate `baseline` and `check` commands.
-- **Unit Testing:** Includes automated tests using pytest.
+- **Continuous Monitoring:** Automatically checks a directory at configurable intervals.
+- **Event Logging:** Records detected changes with timestamps in `filewatch.log`.
+- **Terminal Alerts:** Displays alerts when file changes are detected.
+- **Ignore Patterns:** Excludes configured files and directories using `config.json`.
+- **Error Handling:** Skips inaccessible files and logs scanning errors.
+- **Graceful Shutdown:** Supports clean termination using Ctrl+C.
+- **Unit Testing:** Includes nine automated pytest tests.
 
 ## Technologies Used
 
@@ -29,6 +34,9 @@ The project demonstrates how file integrity can be monitored by creating a basel
 - `argparse`
 - `difflib`
 - `datetime`
+- `time`
+- `logging`
+- `fnmatch`
 - pytest
 - Linux (Kali Linux)
 - Git and GitHub
@@ -51,11 +59,14 @@ filewatch-file-integrity-monitor/
 │   ├── system.txt
 │   └── users.txt
 │
-├── reports/              # Generated locally
-├── baseline.json         # Generated locally
+├── config.json
 ├── requirements.txt
 ├── .gitignore
-└── README.md
+├── README.md
+│
+├── baseline.json       # Generated locally
+├── filewatch.log       # Generated locally
+└── reports/            # Generated locally
 ```
 
 ## Installation and Setup
@@ -94,98 +105,165 @@ pip install -r requirements.txt
 
 ## Usage
 
-FileWatch provides two main commands.
+FileWatch supports three main commands.
 
 ### 1. Create a baseline
-
-Run this command to scan the target directory and save its initial state:
 
 ```bash
 python3 src/filewatch.py baseline test_folder
 ```
 
-The program calculates file hashes and stores the baseline in `baseline.json`.
+This command scans the target directory, calculates SHA-256 hashes, and saves the initial file information in `baseline.json`.
 
 ### 2. Check file integrity
-
-Run this command to compare the current directory against the saved baseline:
 
 ```bash
 python3 src/filewatch.py check test_folder
 ```
 
-FileWatch identifies modified, unchanged, newly added, and deleted files.
+Compares current file information against the saved baseline and generates an integrity report.
 
-### 3. Run automated tests
-
-Execute the test suite using:
+### 3. Start continuous monitoring
 
 ```bash
-pytest -v
+python3 src/filewatch.py watch test_folder
 ```
 
-The project includes five automated unit tests.
+By default, FileWatch checks the directory every five seconds.
+
+A custom monitoring interval can be specified:
+
+```bash
+python3 src/filewatch.py watch test_folder --interval 10
+```
+
+This checks the directory every ten seconds.
+
+Press `Ctrl+C` to stop monitoring safely.
+
+## Configuration
+
+FileWatch uses `config.json` to define ignored file and directory patterns.
+
+Example:
+
+```json
+{
+    "ignore_patterns": [
+        "*.tmp",
+        ".git",
+        "__pycache__",
+        "venv",
+        ".pytest_cache"
+    ]
+}
+```
+
+Matching files and directories are excluded from scanning and change alerts.
+
+## Continuous Monitoring and Alerts
+
+The `watch` command implements polling-based continuous monitoring.
+
+The monitoring process:
+
+1. Creates an initial file snapshot.
+2. Waits for the configured interval.
+3. Scans the directory again.
+4. Compares the latest snapshot with the previous snapshot.
+5. Detects modified, new, and deleted files.
+6. Records detected changes in `filewatch.log`.
+7. Displays terminal alerts.
+8. Updates the snapshot for the next monitoring cycle.
+
+Example terminal alerts:
+
+```text
+[FILEWATCH ALERT] MODIFIED: notes.txt
+[FILEWATCH ALERT] NEW FILE: watch_test.txt
+[FILEWATCH ALERT] DELETED: watch_test.txt
+```
+
+## Event Logging
+
+FileWatch uses Python's built-in `logging` module to record monitoring events.
+
+Example `filewatch.log`:
+
+```text
+2026-12-22 03:36:51 - INFO - Monitoring started
+2026-12-22 03:38:22 - INFO - MODIFIED: notes.txt
+```
+
+Log entries include timestamps and event information.
+
+## Error Handling
+
+FileWatch handles individual file access errors during scanning.
+
+- Unreadable files are skipped.
+- Missing files encountered during scanning are handled.
+- Directory scanning errors are logged.
+- The monitoring loop continues when individual files cannot be accessed.
 
 ## How It Works
 
 **Step 1 – Directory Scanning**
 
-FileWatch walks through the target directory, including nested folders, and calculates SHA-256 hashes for readable files.
+FileWatch scans the target directory and calculates SHA-256 hashes.
 
 **Step 2 – Baseline Creation**
 
-The `baseline` command saves the initial file information in `baseline.json`.
+The initial file information is stored in `baseline.json`.
 
 **Step 3 – Change Detection**
 
-The `check` command compares the current directory snapshot against the saved baseline.
+The `check` command compares current file information against the saved baseline.
 
-It identifies:
+**Step 4 – Continuous Monitoring**
 
-- Modified files
-- Unchanged files
-- Newly created files
-- Deleted files
+The `watch` command repeatedly scans the directory and compares consecutive snapshots.
 
-**Step 4 – Integrity Reporting**
+**Step 5 – Logging and Alerts**
 
-FileWatch displays the comparison results in the terminal and generates a timestamped JSON report inside the `reports/` directory.
+Detected changes are recorded in `filewatch.log` and displayed as terminal alerts.
 
-**Step 5 – Automated Testing**
+**Step 6 – Automated Testing**
 
-Pytest verifies the hashing, directory scanning, change detection, unchanged-file detection, and baseline storage functionality.
+Pytest verifies hashing, scanning, change detection, ignore patterns, error handling, and monitoring interval validation.
 
 ## Example Output
 
 ```text
-FILEWATCH INTEGRITY REPORT
+FileWatch continuous monitoring started.
 
-[MODIFIED] notes.txt
-[UNCHANGED] network.txt
-[NEW] documents/report.txt
-[DELETED] old_file.txt
+Monitoring folder: test_folder
+Check interval: 5 seconds
 
-SUMMARY
+[FILEWATCH ALERT] MODIFIED: notes.txt
+[FILEWATCH ALERT] NEW FILE: watch_test.txt
+[FILEWATCH ALERT] DELETED: watch_test.txt
 
-Modified files:  1
-Unchanged files: 1
-New files:       1
-Deleted files:   1
+FileWatch monitoring stopped safely.
 ```
 
-*Illustrative output. Actual results depend on the monitored files and saved baseline.*
+*Illustrative output. Actual results depend on monitored files.*
 
 ## Unit Testing
 
-FileWatch includes five automated tests:
+FileWatch includes nine automated unit tests.
 
 | Test | Description |
 |---|---|
 | SHA-256 hashing | Verifies correct hash calculation |
-| Nested directory scanning | Checks files in subdirectories |
-| Change detection | Tests added, modified, deleted and unchanged files |
-| Unchanged detection | Verifies identical files remain unchanged |
-| Baseline storage | Tests saving and loading baseline data |
+| Nested directory scanning | Checks nested files |
+| Change detection | Tests modified, new, and deleted files |
+| Unchanged detection | Verifies identical files |
+| Baseline storage | Tests saving and loading baseline |
+| Ignore patterns | Verifies temporary files are excluded |
+| Nested ignore matching | Tests ignored directories and paths |
+| Unreadable file handling | Verifies inaccessible files are skipped |
+| Invalid monitoring interval | Tests interval validation |
 
 Run all tests:
 
@@ -193,29 +271,18 @@ Run all tests:
 pytest -v
 ```
 
-**Verified test result:** 5 passed.
-
-## Reports
-
-Each integrity check generates a timestamped JSON report containing:
-
-- Report generation timestamp
-- Summary of detected changes
-- Original and updated SHA-256 hashes
-- Original and updated text content where available
-- Text differences
-- Avalanche Effect analysis
-
-Reports and baseline data are stored locally and excluded from Git tracking.
+**Verified test result: 9 passed.**
 
 ## Limitations
 
-- The tool is designed for local educational demonstrations, not enterprise-scale monitoring.
-- File integrity checks are performed when the user runs the `check` command; monitoring is not continuous.
+- Designed for local educational demonstrations, not enterprise-scale monitoring.
+- Uses polling rather than operating-system file-system event notifications.
+- Detection occurs at the configured polling interval.
 - The baseline is stored locally and should be protected against unauthorized modification.
-- The tool does not automatically prevent changes to monitored files.
+- The tool does not automatically prevent file modifications.
 - Text comparisons depend on readable text content.
-- The project has not been designed as a production security monitoring solution.
+- Error handling does not guarantee recovery from every possible directory-level access failure.
+- Not designed as a production security monitoring solution.
 
 ## Ethical and Legal Disclaimer
 
@@ -244,4 +311,4 @@ This project was developed as part of cybersecurity learning and portfolio devel
 
 ---
 
-*FileWatch – A practical Python project focused on File Integrity Monitoring, cryptographic hashing, and defensive cybersecurity.*
+*FileWatch – A practical Python project focused on File Integrity Monitoring, cryptographic hashing, continuous monitoring, and defensive cybersecurity.*

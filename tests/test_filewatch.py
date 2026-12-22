@@ -140,3 +140,66 @@ def test_save_and_load_baseline(tmp_path, monkeypatch):
 
     # Verify the loaded data
     assert loaded == test_data
+
+def test_scan_directory_ignores_tmp_files(tmp_path):
+    # Create normal and temporary files
+    normal_file = tmp_path / "normal.txt"
+    temporary_file = tmp_path / "ignored.tmp"
+
+    normal_file.write_text("Normal file")
+    temporary_file.write_text("Temporary file")
+
+    # Scan with ignore pattern
+    result = filewatch.scan_directory(
+        str(tmp_path),
+        ["*.tmp"]
+    )
+
+    assert "normal.txt" in result
+    assert "ignored.tmp" not in result
+
+
+def test_should_ignore_nested_directory():
+    # Check ignored directory patterns
+    assert filewatch.should_ignore(
+        ".git/config", [".git"]
+    )
+
+    assert filewatch.should_ignore(
+        "documents/cache.tmp", ["*.tmp"]
+    )
+
+    assert not filewatch.should_ignore(
+        "documents/report.txt", ["*.tmp"]
+    )
+
+
+def test_scan_directory_skips_unreadable_file(
+    tmp_path, monkeypatch, caplog
+):
+    # Create a test file
+    test_file = tmp_path / "restricted.txt"
+    test_file.write_text("Protected content")
+
+    # Simulate a file that cannot be hashed
+    monkeypatch.setattr(
+        filewatch,
+        "hash_file",
+        lambda file_path: None
+    )
+
+    # Scan should continue without crashing
+    result = filewatch.scan_directory(str(tmp_path))
+
+    assert "restricted.txt" not in result
+    assert "Skipping unreadable file" in caplog.text
+
+
+def test_watch_directory_rejects_invalid_interval(tmp_path):
+    # Monitoring interval must be greater than zero
+    try:
+        filewatch.watch_directory(str(tmp_path), interval=0)
+    except ValueError as error:
+        assert "greater than zero" in str(error)
+    else:
+        assert False, "Expected ValueError for zero interval"

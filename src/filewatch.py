@@ -19,7 +19,9 @@ import hashlib
 import difflib
 import argparse
 from datetime import datetime
-
+import time
+import logging
+import fnmatch
 
 # --------------------------------------------------
 # PROJECT CONFIGURATION
@@ -31,10 +33,68 @@ TEST_FOLDER = os.path.join(BASE_DIR, "test_folder")
 BASELINE_FILE = os.path.join(BASE_DIR, "baseline.json")
 REPORT_FOLDER = os.path.join(BASE_DIR, "reports")
 
+LOG_FILE = os.path.join(BASE_DIR, "filewatch.log")
+
+logging.basicConfig(
+    filename=LOG_FILE,
+    level=logging.INFO,
+    format="%(asctime)s - %(levelname)s - %(message)s",
+    datefmt="%Y-%m-%d %H:%M:%S"
+)
+
+# --------------------------------------------------
+# CONFIGURATION MANAGEMENT
+# --------------------------------------------------
+
+def load_config():
+    """Load ignore patterns from config.json."""
+
+    config_path = os.path.join(
+        os.path.dirname(BASELINE_FILE),
+        "config.json"
+    )
+
+    try:
+        with open(config_path, "r", encoding="utf-8") as file:
+            config = json.load(file)
+
+        return config.get("ignore_patterns", [])
+
+    except (FileNotFoundError, json.JSONDecodeError) as error:
+        print(f"Configuration error: {error}")
+        return []
+# --------------------------------------------------
+# IGNORE PATTERN MANAGEMENT
+# --------------------------------------------------
+
+def should_ignore(relative_path, ignore_patterns):
+    """Check whether a file or directory matches ignore patterns."""
+
+    path_parts = relative_path.split(os.sep)
+
+    for pattern in ignore_patterns:
+        for part in path_parts:
+            if fnmatch.fnmatch(part, pattern):
+                return True
+
+        if fnmatch.fnmatch(relative_path, pattern):
+            return True
+
+    return False
+def log_file_change(change_type, file_path):
+    """Log detected file changes and display a terminal alert."""
+
+    message = f"{change_type}: {file_path}"
+
+    logging.info(message)
+
+    # ANSI colour codes for terminal alerts
+    print(f"\033[93m[FILEWATCH ALERT] {message}\033[0m")
 
 # --------------------------------------------------
 # FILE HASHING
 # --------------------------------------------------
+
 
 def hash_file(file_path):
     """
@@ -61,32 +121,20 @@ def hash_file(file_path):
         print(f"Error reading {file_path}: {error}")
         return None
 
-
-# --------------------------------------------------
-# DIRECTORY SCANNING
-# --------------------------------------------------
-
-def scan_directory(folder_path):
+def scan_directory(folder_path, ignore_patterns=None):
     """
-    Scan the monitoring directory and collect file data.
-
-    Supports hashing both text and binary files.
-    Text content is stored when UTF-8 decoding succeeds.
-
-    Args:
-        folder_path (str): Directory path to scan.
-
-    Returns:
-        dict: File paths mapped to their content and hashes.
-
-    Raises:
-        OSError: If a file or directory cannot be scanned.
+    Scan a directory and collect file content and SHA-256 hashes.
+    Ignore files and directories matching configured patterns.
+    Continue scanning when individual files cannot be accessed.
     """
 
     file_data = {}
 
+    if ignore_patterns is None:
+        ignore_patterns = []
+
     def handle_walk_error(error):
-        raise error
+        logging.error("Directory scanning error: %s", error)
 
     for root, directories, files in os.walk(
         folder_path, onerror=handle_walk_error
@@ -94,33 +142,54 @@ def scan_directory(folder_path):
         directories.sort()
         files.sort()
 
+        # Skip ignored directories
+        relative_root = os.path.relpath(root, folder_path)
+
+        directories[:] = [
+            directory
+            for directory in directories
+            if not should_ignore(
+                os.path.join(relative_root, directory),
+                ignore_patterns
+            )
+        ]
+
         for filename in files:
             file_path = os.path.join(root, filename)
-
-            file_hash = hash_file(file_path)
-
-            if file_hash is None:
-                raise OSError(
-                    f"Unable to calculate hash for {file_path}"
-                )
-
-            try:
-                with open(file_path, "rb") as file:
-                    raw_content = file.read()
-
-            except (PermissionError, OSError) as error:
-                raise OSError(
-                    f"Unable to read {file_path}: {error}"
-                ) from error
-
-            try:
-                content = raw_content.decode("utf-8")
-            except UnicodeDecodeError:
-                content = None
 
             relative_path = os.path.relpath(
                 file_path, folder_path
             )
+
+            # Skip files matching ignore patterns
+            if should_ignore(relative_path, ignore_patterns):
+                continue
+
+            # Calculate SHA-256 hash
+            file_hash = hash_file(file_path)
+
+            if file_hash is None:
+                logging.warning(
+                    "Skipping unreadable file: %s", file_path
+                )
+                continue
+
+            # Read file content
+            try:
+                with open(file_path, "rb") as file:
+                    raw_content = file.read()
+
+            except OSError as error:
+                logging.warning(
+                    "Skipping file %s: %s", file_path, error
+                )
+                continue
+
+            # Decode text files; binary files get None
+            try:
+                content = raw_content.decode("utf-8")
+            except UnicodeDecodeError:
+                content = None
 
             file_data[relative_path] = {
                 "content": content,
@@ -128,7 +197,6 @@ def scan_directory(folder_path):
             }
 
     return file_data
-
 
 # --------------------------------------------------
 # BASELINE MANAGEMENT
@@ -462,7 +530,6 @@ def display_results(results):
 # --------------------------------------------------
 # MAIN FUNCTION
 
-
 def main():
     """Main entry point for FileWatch CLI."""
 
@@ -472,13 +539,20 @@ def main():
 
     parser.add_argument(
         "command",
-        choices=["baseline", "check"],
-        help="Create a baseline or check file integrity"
+        choices=["baseline", "check", "watch"],
+        help="Create baseline, check integrity, or monitor continuously"
     )
 
     parser.add_argument(
         "folder",
         help="Folder to monitor"
+    )
+
+    parser.add_argument(
+        "--interval",
+        type=int,
+        default=5,
+        help="Monitoring interval in seconds (default: 5)"
     )
 
     args = parser.parse_args()
@@ -488,13 +562,17 @@ def main():
     if not os.path.isdir(folder_path):
         parser.error(f"Folder does not exist: {folder_path}")
 
+    ignore_patterns = load_config()
+
     print("\nStarting FileWatch...")
     print("=" * 65)
 
     if args.command == "baseline":
 
         try:
-            current_files = scan_directory(folder_path)
+            current_files = scan_directory(
+                folder_path, ignore_patterns
+            )
         except OSError as error:
             print(f"Scanning failed: {error}")
             return
@@ -519,7 +597,9 @@ def main():
             return
 
         try:
-            current_files = scan_directory(folder_path)
+            current_files = scan_directory(
+                folder_path, ignore_patterns
+            )
         except OSError as error:
             print(f"Scanning failed: {error}")
             print("Comparison cancelled.")
@@ -529,6 +609,80 @@ def main():
 
         display_results(results)
         save_report(results)
+
+    elif args.command == "watch":
+
+        watch_directory(
+            folder_path,
+            interval=args.interval
+        )
+
+
+
+# --------------------------------------------------
+# CONTINUOUS MONITORING
+# --------------------------------------------------
+
+def watch_directory(folder_path, interval=5):
+    """
+    Continuously monitor a directory for file changes.
+
+    Compare each scan with the previous scan.
+    Log and display alerts for detected changes.
+    """
+
+    if interval <= 0:
+        raise ValueError("Monitoring interval must be greater than zero.")
+
+    ignore_patterns = load_config()
+
+    print("\nFileWatch continuous monitoring started.")
+    print(f"Monitoring folder: {folder_path}")
+    print(f"Check interval: {interval} seconds")
+    print("Press Ctrl+C to stop monitoring.")
+    print("=" * 65)
+
+    try:
+        # Create initial snapshot
+        previous_files = scan_directory(
+            folder_path, ignore_patterns
+        )
+
+        logging.info("Monitoring started: %s", folder_path)
+
+        while True:
+
+            time.sleep(interval)
+
+            # Take a new snapshot
+            current_files = scan_directory(
+                folder_path, ignore_patterns
+            )
+
+            # Compare previous and current snapshots
+            results = compare_files(
+                previous_files, current_files
+            )
+
+            # Detect modified files
+            for file_path in results["modified"]:
+                log_file_change("MODIFIED", file_path)
+
+            # Detect new files
+            for file_path in results["new"]:
+                log_file_change("NEW FILE", file_path)
+
+            # Detect deleted files
+            for file_path in results["deleted"]:
+                log_file_change("DELETED", file_path)
+
+            # Update snapshot for the next monitoring cycle
+            previous_files = current_files
+
+    except KeyboardInterrupt:
+        logging.info("Monitoring stopped by user.")
+        print("\nFileWatch monitoring stopped safely.")
+
 
 
 if __name__ == "__main__":
